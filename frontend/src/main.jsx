@@ -51,34 +51,36 @@ function App() {
         setUserDirectory(current=>mergeUsers(current,organizerIds.map(id=>({id,role:'organizer'}))));
         setUserId(current=>organizerIds.includes(current)?current:organizerIds[0]);
         setUserRole('organizer');
+        void loadAttendeeDirectory(nextEvents);
       }
     }
     catch(e) { setProblem(`Could not load events from the service. ${e.message}`); }
     finally { setLoading(false); }
   }
   async function loadRegistrations(id=userId) {
-    try { setRegistrations(rows(await request(`/api/me/registrations?user_id=${encodeURIComponent(id)}`, {headers:{'X-User-ID':id}}))); }
+    try { setRegistrations(rows(await request(`/api/me/registrations?user_id=${encodeURIComponent(id)}`))); }
     catch { setRegistrations([]); }
   }
-  async function loadOrganizerAttendees(id, sourceEvents=events) {
-    const ownedEvents=sourceEvents.filter(e=>String(e.organizer_id||'')===id);
-    const responses=await Promise.all(ownedEvents.map(async e=>{
-      try{return rows(await request(`/api/events/${encodeURIComponent(eventId(e))}/registrations`,{headers:{'X-User-ID':id}}));}
-      catch{return [];}
-    }));
-    const discovered=responses.flat().map(reg=>{
-      const user=reg.users||reg.user||{};
-      const attendeeId=String(user.id||reg.user_id||'');
-      return attendeeId?{id:attendeeId,role:normalizeRole(user.role)||'students'}:null;
-    }).filter(Boolean);
-    setUserDirectory(current=>mergeUsers(current,discovered));
+  async function loadAttendeeDirectory(sourceEvents) {
+    for(let start=0;start<sourceEvents.length;start+=6){
+      const batch=sourceEvents.slice(start,start+6);
+      const responses=await Promise.all(batch.map(async e=>{
+        try{return rows(await request(`/api/events/${encodeURIComponent(eventId(e))}/registrations`));}
+        catch{return [];}
+      }));
+      const discovered=responses.flat().map(reg=>{
+        const user=reg.users||reg.user||{};
+        const attendeeId=String(user.id||reg.user_id||'');
+        return attendeeId?{id:attendeeId,role:normalizeRole(user.role)||'students'}:null;
+      }).filter(Boolean);
+      if(discovered.length)setUserDirectory(current=>mergeUsers(current,discovered));
+    }
   }
   useEffect(()=>{loadEvents();},[]);
   useEffect(()=>{
     if(!userId)return;
     loadRegistrations(userId);
-    if(userRole==='organizer')loadOrganizerAttendees(userId);
-  },[userId,userRole,events]);
+  },[userId]);
   useEffect(()=>{if(!notice)return;const t=setTimeout(()=>setNotice(''),3400);return()=>clearTimeout(t)},[notice]);
   const visible = useMemo(()=>eventList.filter(e=>{
     const status=String(e.status||'OPEN').toUpperCase();
@@ -94,7 +96,7 @@ function App() {
     if(!userId.trim()){setNotice('Enter your campus user ID first.');return;}
     setBusy(eventId(e));
     try {
-      await request('/api/registrations',{method:'POST',headers:{'X-User-ID':userId.trim()},body:JSON.stringify({user_id:userId.trim(),event_id:eventId(e)})});
+      await request('/api/registrations',{method:'POST',body:JSON.stringify({user_id:userId.trim(),event_id:eventId(e)})});
       setNotice('Your pass is confirmed. See you there!'); await Promise.all([loadEvents(),loadRegistrations()]);
     } catch(err) { setNotice(niceError(err)); if(err.status===409) await loadRegistrations(); }
     finally {setBusy('');}
