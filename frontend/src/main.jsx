@@ -21,6 +21,13 @@ async function request(path, options = {}) {
 const rows = (v) => Array.isArray(v) ? v : (v?.events || v?.registrations || v?.data || v?.results || []);
 const eventId = (e) => String(e?.id ?? e?.event_id ?? e?.uuid ?? '');
 const niceError = (e) => e.status === 409 ? 'You already have a pass for this event.' : e.message;
+const normalizeRole = (role) => {
+  const value=String(role||'').trim().toLowerCase();
+  if(value==='attendee'||value==='student'||value==='students')return 'students';
+  if(value==='organizer')return 'organizer';
+  if(value==='admin'||value==='administrator')return 'admin';
+  return value;
+};
 const mergeUsers = (current, incoming) => {
   const users = new Map(current.map(user=>[`${user.role}:${user.id}`,user]));
   incoming.forEach(user=>users.set(`${user.role}:${user.id}`,user));
@@ -62,7 +69,7 @@ function App() {
     const discovered=responses.flat().map(reg=>{
       const user=reg.users||reg.user||{};
       const attendeeId=String(user.id||reg.user_id||'');
-      return attendeeId?{id:attendeeId,role:user.role||'attendee'}:null;
+      return attendeeId?{id:attendeeId,role:normalizeRole(user.role)||'students'}:null;
     }).filter(Boolean);
     setUserDirectory(current=>mergeUsers(current,discovered));
   }
@@ -81,7 +88,7 @@ function App() {
   }),[eventList,filter,query]);
   const myIds = new Set(registrations.map(r=>String(r.event_id ?? r.event?.id ?? r.eventId ?? '')));
   const featured=eventList[0];
-  const availableRoles=[...new Set(userDirectory.map(user=>user.role).filter(Boolean))].sort((a,b)=>a==='organizer'?-1:b==='organizer'?1:a.localeCompare(b));
+  const availableRoles=['organizer','students','admin'];
   const availableUserIds=userDirectory.filter(user=>user.role===userRole).map(user=>user.id);
   async function register(e) {
     if(!userId.trim()){setNotice('Enter your campus user ID first.');return;}
@@ -108,8 +115,8 @@ function App() {
     <header className="topbar"><div className="topbar-inner">
       <a className="brand" href="#top"><span className="brand-mark"><Activity size={19}/></span><span>Quad<span className="brand-light">Pulse</span></span></a>
       <div className="identity-pickers" aria-label="Demo user switcher">
-        <div className="campus-picker"><Database size={15}/><label htmlFor="user-role">Role</label><select id="user-role" value={userRole} onChange={e=>{const role=e.target.value;setUserRole(role);const nextId=userDirectory.find(user=>user.role===role)?.id;if(nextId)setUserId(nextId)}} disabled={!availableRoles.length} aria-label="Select user role">{availableRoles.length?availableRoles.map(role=><option key={role} value={role}>{role.charAt(0).toUpperCase()+role.slice(1)}</option>):<option value="organizer">Loading roles…</option>}</select><ChevronDown size={14}/></div>
-        <div className="campus-picker"><label htmlFor="campus-id">ID</label><select id="campus-id" value={userId} onChange={e=>setUserId(e.target.value)} disabled={!availableUserIds.length} aria-label="Select user ID">{availableUserIds.length?availableUserIds.map(id=><option key={id} value={id}>{id}</option>):<option value="">No IDs for this role</option>}</select><ChevronDown size={14}/></div>
+        <div className="campus-picker"><Database size={15}/><label htmlFor="user-role">Role</label><select id="user-role" value={userRole} onChange={e=>{const role=e.target.value;setUserRole(role);const nextId=userDirectory.find(user=>user.role===role)?.id||'';setUserId(nextId);if(!nextId)setRegistrations([])}} aria-label="Select user role">{availableRoles.map(role=><option key={role} value={role}>{role.charAt(0).toUpperCase()+role.slice(1)}</option>)}</select><ChevronDown size={14}/></div>
+        <div className="campus-picker"><label htmlFor="campus-id">ID</label><select id="campus-id" value={userId} onChange={e=>setUserId(e.target.value)} disabled={!availableUserIds.length} aria-label="Select user ID">{availableUserIds.length?availableUserIds.map(id=><option key={id} value={id}>{id}</option>):<option value="">No IDs returned</option>}</select><ChevronDown size={14}/></div>
       </div>
       <nav className="main-nav"><button className={activeTab==='Discover'?'nav-active':''} onClick={()=>setActiveTab('Discover')}><Compass size={16}/> Discover</button><button className={activeTab==='Passes'?'nav-active':''} onClick={()=>setActiveTab('Passes')}><Ticket size={16}/> My passes <span className="nav-count">{registrations.length}</span></button></nav>
       <a className="nav-cta" href="#events">Explore events <ArrowUpRight size={16}/></a>
